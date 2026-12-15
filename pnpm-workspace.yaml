@@ -1,0 +1,9 @@
+packages:
+  - client
+  - server
+  - shared
+
+# pnpm blocks dependency install scripts by default. esbuild (used by tsx and
+# Vite) is the only one we allow; its script just verifies its platform binary.
+onlyBuiltDependencies:
+  - esbuild
