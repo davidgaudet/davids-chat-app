@@ -96,6 +96,15 @@ pnpm workspace, TypeScript everywhere, Node 22 or later.
 - Relative imports include the `.ts` extension. Use no TypeScript-only runtime
   syntax such as enums or namespaces (`erasableSyntaxOnly` is on).
 
+## Data layer
+
+- `server/src/db/`: `database.ts` (a `query` function, with Postgres and
+  PGlite versions), `schema.ts` (idempotent `CREATE TABLE IF NOT EXISTS`, run
+  on open), and one repository per table. Repositories hold all the SQL.
+- Tests use in-memory PGlite (`memory://`): one database per test file,
+  emptied before each test with `resetDatabase`.
+- Never run tests against `DATABASE_URL`; it is the production database.
+
 ## Commands
 
 ```sh

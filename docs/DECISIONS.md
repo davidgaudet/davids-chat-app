@@ -127,8 +127,67 @@ WebSockets run on Vercel Functions, which shapes the design:
 - **So the entry is now the source file `server/src/vercel.ts`, and the esbuild
   step is gone.** That is less code to maintain and explain, and it was only
   guarding against the unknowns Vercel turned out to handle.
+- **Live check** at https://davids-chat.vercel.app: the page, `/api/health` and
+  a WebSocket round trip through the `/api/*` rewrite all work. The WebSocket
+  connects in about 320 ms.
 - **Also learned:**
   - Vercel's backend builder runs the service's `build` script automatically,
     if it has one.
   - The project's framework preset doesn't matter: `services` in `vercel.json`
     takes priority.
+
+## 009: The data layer
+
+2026-12-15
+
+**Provisioning.** Neon was added through the Vercel Marketplace (`vercel
+install neon`), in `iad1`, the same region as the Vercel functions. It sets
+`DATABASE_URL`, which points at Neon's connection pooler, on every
+environment. Local development and tests never use it: with `DATABASE_URL`
+unset, the server uses PGlite.
+
+**Driver.** `pg` with a connection pool, plus `attachDatabasePool` from
+`@vercel/functions`, which is Vercel's recommended setup for long-lived
+functions. Neon's HTTP driver was the alternative, but `pg` has the same
+`query(sql, params)` shape as PGlite, so each version of the connection module
+is about ten lines.
+
+**Lazy connection.** `openDatabase()` returns at once. The first query waits
+for the connection and the schema. The Vercel entry exports the server object
+directly, so start-up can't await anything. A failed start-up is retried on the
+next query instead of failing the instance forever.
+
+**Schema.**
+- `users(id, name, name_key UNIQUE, created_at)` and
+  `messages(id, user_id, body, created_at)`.
+- Ids are `INTEGER`, because `pg` returns `BIGINT` as a string but PGlite
+  returns a number.
+- `name_key` is the identity, so "dj", "DJ" and " DJ " are one user.
+- The display name is whatever the user typed first.
+- Never deleting rows means no deletion edge cases.
+- Online status is not stored anywhere.
+
+**Joining with a name at the same moment (scenario 4).** Joining is an `INSERT
+... ON CONFLICT DO NOTHING`, then a separate `SELECT`. The UNIQUE constraint
+picks one winner. The separate SELECT sees the winner's committed row. A single
+statement combining the two (a CTE) would read from one snapshot taken before
+the winner committed, so in that exact race it could return no row.
+
+**100,000 messages (scenario 8).** History is paged by id ("the 50 before id
+X"), which walks the primary key index backwards. A test with 100,000 rows
+checks the query plan to prove it. OFFSET paging would slow down page after
+page.
+
+**Known limitations.**
+- **Schema set-up runs on every start, not as versioned migrations.** It is
+  idempotent, but two instances starting at the same moment against an *empty*
+  database could race on `CREATE TABLE`. That only matters on a very first
+  deploy. A real app would run versioned migrations, such as
+  `node-pg-migrate`, once per deploy.
+- **Preview and production deployments share one database.** Neon can give
+  each preview its own database branch; not worth setting up here.
+- **Catching up by "messages after id X" assumes ids become visible in
+  order.** Two inserts in flight together can commit out of order, so a client
+  could see id 6 before id 5 exists and then skip 5. The window is
+  milliseconds. The fix is to catch up by a time window with overlap, or to
+  assign ids from a single writer.

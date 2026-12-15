@@ -1,26 +1,35 @@
 import { useEffect, useState } from "react";
 import type { HealthResponse } from "@chat/shared";
 
-type ServerStatus = "checking" | "ok" | "unreachable";
+type Status = "checking" | "ok" | "unavailable" | "unreachable";
 
 /**
- * Placeholder screen for the scaffold milestone: proves the client can reach
- * the server through the dev proxy. Replaced by the lobby/chat room later.
+ * Placeholder screen while the backend is built: shows whether the client can
+ * reach the server, and the server its database. Replaced by the lobby and
+ * chat room in milestone 5.
  */
 export function App() {
-  const [status, setStatus] = useState<ServerStatus>("checking");
+  const [server, setServer] = useState<Status>("checking");
+  const [database, setDatabase] = useState<Status>("checking");
 
   useEffect(() => {
     fetch("/api/health")
       .then((res) => res.json() as Promise<HealthResponse>)
-      .then((body) => setStatus(body.ok ? "ok" : "unreachable"))
-      .catch(() => setStatus("unreachable"));
+      .then((body) => {
+        setServer("ok");
+        setDatabase(body.database);
+      })
+      .catch(() => {
+        setServer("unreachable");
+        setDatabase("unreachable");
+      });
   }, []);
 
   return (
     <main>
       <h1>Chat</h1>
-      <p>Server: {status}</p>
+      <p>Server: {server}</p>
+      <p>Database: {database}</p>
     </main>
   );
 }
