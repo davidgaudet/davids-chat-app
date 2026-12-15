@@ -310,3 +310,107 @@ timings.
   The client must reconnect and catch up (milestone 5). The grace period hides
   the reconnect from everyone else.
 - **No rate limiting.** One client could flood the room.
+
+**Production check (after milestone 4).** At https://davids-chat.vercel.app,
+three runs of an end-to-end script (two users join and connect, one posts)
+delivered the message to both users and to a watch-only socket every time.
+35 seconds later, everyone showed offline again. At this low traffic Vercel
+probably ran a single instance, so the in-memory limitation didn't show.
+
+## 012: The client
+
+2026-12-15
+
+**Layers.** The same split as the server:
+- `api.ts` is the only code that makes HTTP calls. Every failure becomes an
+  `ApiError` with a message a user can read.
+- `hooks/use-chat-socket.ts` is the only code that touches the WebSocket.
+- `hooks/use-chat.ts` is the client's application logic: it owns the state,
+  syncs after every connect, and exposes `join`, `leave`, `send` and
+  `loadOlder`.
+- `components/` are presentational: props in, callbacks out, no network.
+  `UserList` (with `PresenceDot`) is used by both the lobby and the room.
+- `JoinForm` and `Composer` call the shared validation functions, the same
+  rules the server enforces.
+
+**State merges; it never appends.** `state/chat-state.ts` is a pure reducer.
+Users and messages are merged by id, and messages are kept sorted by id. The
+same data can arrive from an HTTP response and the socket, in either order:
+- the sender gets their message from the POST response *and* the socket;
+- catching up can overlap live events.
+
+The result is identical either way, which unit tests confirm. That makes the
+sync rule safe. **On every (re)connect, the socket is open first, then users
+and history are fetched over HTTP**, so no event can fall between the two.
+The presence snapshot is the exception: it *replaces* the online set, which is
+how a reconnect after a server restart clears stale "online" users.
+
+**Reconnecting (scenario 7, and Vercel's connection time limit).**
+- Exponential backoff, from 0.5 s doubling to a 15 s ceiling, with random
+  jitter, so clients don't all reconnect in the same instant after a restart.
+- The browser's `online` event triggers an immediate retry.
+- After reconnecting, the client fetches `?after=<last id>` page by page. If
+  it fell more than 1,000 messages behind, it jumps to the latest page instead.
+- The "Connection lost" banner appears only if reconnecting takes more than
+  2 s, so Vercel's routine reconnects don't flash it.
+- Sending still works while the socket is down, because it's HTTP.
+- A failed send keeps the draft.
+
+**Identity in `localStorage` (scenarios 1 and 2).** It survives refreshes,
+and every tab shares it, so a second tab opens already signed in. The `storage`
+event keeps tabs in step: leaving in one tab leaves in all. One identity per
+browser is a deliberate choice; two people on one browser profile isn't a use
+case here.
+
+**When the server no longer knows the user** (socket closed with 4404, or a
+POST returns 404, e.g. after a database reset), the client resets all its
+state and returns to the lobby with a notice. The browser test caught the
+first version of this keeping the old database's users and messages: merging
+assumes the server never deletes anything, and a reset breaks that
+assumption.
+
+**History (scenario 8).** The room opens with the latest 50 messages, and
+"Load older" fetches the page before. Scrolling follows new messages only if
+you were already at the bottom, or sent the message yourself. Loading older
+messages keeps your place.
+
+**Long messages (scenario 6).** `white-space: pre-wrap` keeps line breaks.
+`overflow-wrap: anywhere` wraps even a 2,000-character string with no
+spaces. React escapes all text, so messages can't inject HTML.
+
+**Verified in a real browser.** Playwright scripts drove Chrome with two users
+in separate browser contexts and checked 30 behaviours, covering:
+- live fan-out, multi-line messages, and no duplicate of your own message;
+- the empty/overlong composer rules;
+- scenarios 1, 2 and 7: a second tab, refresh with no offline flicker, and a
+  server SIGKILL then restart, with the banner, a kept draft and catch-up on a
+  message posted while disconnected;
+- scenario 8 (paging to the first message) and the database-reset path.
+
+The scripts are kept outside the repo for now.
+
+**Known limitations.**
+- **A browser can't see WebSocket pings, so the client can't detect a
+  silently dead connection.** It relies on the operating system reporting the
+  drop, or on the `online` event. The fix is an app-level heartbeat message
+  from the server, with the client reconnecting if one doesn't arrive in time.
+- **While disconnected, presence shows the last known state.** The banner
+  explains it.
+- **Paging back keeps every loaded message in the page.** Thousands would want
+  list virtualisation.
+
+**Follow-up: EPIPE errors from Vite's proxy in development.** The author saw
+`[vite] ws proxy error: write EPIPE` pairs in the terminal on page load.
+- **Cause.** React's StrictMode, in development only, mounts every component
+  twice (mount, unmount, mount). The socket hook opened a WebSocket on the
+  first mount and closed it on the throwaway unmount while the handshake was
+  still going through Vite's proxy. The proxy then wrote the server's reply
+  into a closed socket.
+- **Measured.** Over 10 fresh page loads: 30 WebSockets (Vite's own hot-reload
+  socket plus two of ours per load) and 18 EPIPE lines.
+- **Fix.** Open the socket on the next tick (`setTimeout(connect, 0)`).
+  StrictMode's simulated unmount runs synchronously and cancels the timer
+  before any socket exists.
+- **After.** 20 WebSockets (one of ours per load), 0 EPIPE lines, and both
+  browser suites still pass. Production behaviour is unchanged apart from a
+  delay of a few milliseconds.

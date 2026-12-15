@@ -132,6 +132,17 @@ pnpm workspace, TypeScript everywhere, Node 22 or later.
   random port, with in-memory PGlite and millisecond timings, and provides a
   WebSocket test client.
 
+## Client
+
+- `client/src/api.ts` is the only code that calls HTTP. `hooks/use-chat-socket.ts`
+  is the only code that touches the WebSocket (it reconnects with backoff).
+  `hooks/use-chat.ts` owns state, sync and actions.
+- `components/` are presentational: props in, callbacks out, no network.
+- `state/chat-state.ts` is a pure reducer that merges by id (the same data in
+  any order, or twice, gives the same state). Unit tests are alongside it.
+  Sync rule: socket open first, then HTTP fetches.
+- Identity lives in `localStorage` (`state/identity.ts`), shared by every tab.
+
 ## Data layer
 
 - `server/src/db/`: `database.ts` (a `query` function, with Postgres and

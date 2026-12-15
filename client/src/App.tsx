@@ -1,35 +1,30 @@
-import { useEffect, useState } from "react";
-import type { HealthResponse } from "@chat/shared";
+import { useMemo } from "react";
+import { ChatRoom } from "./components/ChatRoom.tsx";
+import { ConnectionBanner } from "./components/ConnectionBanner.tsx";
+import { Lobby } from "./components/Lobby.tsx";
+import { useChat } from "./hooks/use-chat.ts";
 
-type Status = "checking" | "ok" | "unavailable" | "unreachable";
-
-/**
- * Placeholder screen while the backend is built: shows whether the client can
- * reach the server, and the server its database. Replaced by the lobby and
- * chat room in milestone 5.
- */
+/** Picks the screen: the lobby until this browser has joined, then the chat room. */
 export function App() {
-  const [server, setServer] = useState<Status>("checking");
-  const [database, setDatabase] = useState<Status>("checking");
-
-  useEffect(() => {
-    fetch("/api/health")
-      .then((res) => res.json() as Promise<HealthResponse>)
-      .then((body) => {
-        setServer("ok");
-        setDatabase(body.database);
-      })
-      .catch(() => {
-        setServer("unreachable");
-        setDatabase("unreachable");
-      });
-  }, []);
+  const chat = useChat();
+  const users = useMemo(() => Object.values(chat.state.usersById), [chat.state.usersById]);
 
   return (
-    <main>
-      <h1>Chat</h1>
-      <p>Server: {server}</p>
-      <p>Database: {database}</p>
-    </main>
+    <>
+      <ConnectionBanner status={chat.state.connection} />
+      {chat.identity ? (
+        <ChatRoom
+          identity={chat.identity}
+          users={users}
+          state={chat.state}
+          onSend={chat.send}
+          onLoadOlder={chat.loadOlder}
+          onRetryHistory={chat.retryHistory}
+          onLeave={chat.leave}
+        />
+      ) : (
+        <Lobby users={users} onlineUserIds={chat.state.onlineUserIds} notice={chat.notice} onJoin={chat.join} />
+      )}
+    </>
   );
 }
