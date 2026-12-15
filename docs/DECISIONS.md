@@ -191,3 +191,50 @@ page.
   could see id 6 before id 5 exists and then skip 5. The window is
   milliseconds. The fix is to catch up by a time window with overlap, or to
   assign ids from a single writer.
+
+## 010: The service layer and input rules
+
+2026-12-15
+
+**Where the rules live.** Name and message rules are pure functions in
+`shared/src/validation.ts`. The server applies them as the authority, and the
+client will apply the same functions for early feedback, so the two can't
+disagree. They return `{ ok, value | error }` instead of throwing, because
+invalid input is an expected outcome. The service turns a failure into a
+`ValidationError`, which the transport layer maps to a 400 response.
+
+**Names (scenario 5).**
+- Whitespace is trimmed, and inner runs collapse to one space.
+- Case is kept for display, but the identity key is lowercased.
+- The key is also NFKC-normalised, so full-width "ＤＪ" matches "DJ".
+- Empty, invisible-only (such as zero-width spaces), over-32-character and
+  control-character names are rejected.
+- **Not handled:** lookalikes from different scripts, such as Cyrillic "а" and
+  Latin "a", are still different users. So are some edge cases of full Unicode
+  case folding. Fixing them means a "confusables" mapping, which is overkill
+  without authentication anyway.
+
+**Messages (scenario 6).**
+- Line endings are normalised, the message is trimmed, and inner line breaks
+  are kept.
+- Empty, whitespace-only and invisible-only messages are rejected.
+- Messages over 2,000 characters are **rejected, not truncated**, so nobody's
+  message is silently cut.
+- Control characters other than tab and newline are rejected. A probe showed
+  Postgres refuses NUL in text, so without this rule such a message would have
+  become a 500 error.
+- Lengths count Unicode code points, so an emoji counts as one character, not
+  two.
+
+**Unknown users.** Posting as a user id that doesn't exist fails the
+`messages.user_id` foreign key. The repository turns Postgres error 23503 into
+a `NotFoundError` (a 404). The constraint is the check, so there's no extra
+lookup before every insert.
+
+**History requests.** Pages default to 50 messages. Asking for more than 100
+gets 100, rather than an error. Invalid limits or cursors, or both `before` and
+`after` at once, are a `ValidationError`.
+
+**Tests.** The service tests run the real service and repositories against
+in-memory PGlite, not mocks. They cover scenarios 4, 5 and 6 from start to
+finish, below the transport layer.

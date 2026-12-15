@@ -96,6 +96,18 @@ pnpm workspace, TypeScript everywhere, Node 22 or later.
 - Relative imports include the `.ts` extension. Use no TypeScript-only runtime
   syntax such as enums or namespaces (`erasableSyntaxOnly` is on).
 
+## Services and validation
+
+- `shared/src/validation.ts` holds the input rules as pure functions returning
+  `{ ok, value | error }`. The server enforces them; the client reuses them for
+  feedback.
+- `server/src/services/chat-service.ts` holds the application logic: join,
+  post, list users, read history. It depends only on repository interfaces,
+  and never on HTTP, sockets or SQL.
+- `server/src/errors.ts`: `ValidationError` (HTTP 400; the message is safe to
+  show users) and `NotFoundError` (404). Anything else is a 500 with the
+  details only logged.
+
 ## Data layer
 
 - `server/src/db/`: `database.ts` (a `query` function, with Postgres and

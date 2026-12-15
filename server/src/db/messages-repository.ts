@@ -1,5 +1,6 @@
 import type { ChatMessage, MessagePage } from "@chat/shared";
-import type { Database } from "./database.ts";
+import { NotFoundError } from "../errors.ts";
+import { isForeignKeyViolation, type Database } from "./database.ts";
 
 /**
  * Data access for messages. Takes bodies that are already validated; deciding
@@ -14,6 +15,7 @@ import type { Database } from "./database.ts";
  * Every page comes back oldest first, ready to display.
  */
 export interface MessagesRepository {
+  /** Stores a message. Throws NotFoundError if the user doesn't exist. */
   create(userId: number, body: string): Promise<ChatMessage>;
   /** The newest `limit` messages: what a user sees on joining. */
   listLatest(limit: number): Promise<MessagePage>;
@@ -59,16 +61,24 @@ function toPage(rows: MessageRow[], limit: number, newestFirst: boolean): Messag
 export function createMessagesRepository(db: Database): MessagesRepository {
   return {
     async create(userId, body) {
-      const rows = await db.query<MessageRow>(
-        `WITH inserted AS (
-           INSERT INTO messages (user_id, body) VALUES ($1, $2)
-           RETURNING id, user_id, body, created_at
-         )
-         SELECT i.id, i.user_id, u.name AS author_name, i.body, i.created_at
-         FROM inserted i
-         JOIN users u ON u.id = i.user_id`,
-        [userId, body],
-      );
+      let rows: MessageRow[];
+      try {
+        rows = await db.query<MessageRow>(
+          `WITH inserted AS (
+             INSERT INTO messages (user_id, body) VALUES ($1, $2)
+             RETURNING id, user_id, body, created_at
+           )
+           SELECT i.id, i.user_id, u.name AS author_name, i.body, i.created_at
+           FROM inserted i
+           JOIN users u ON u.id = i.user_id`,
+          [userId, body],
+        );
+      } catch (error) {
+        // The foreign key on user_id is the check that the author exists, so
+        // no separate lookup is needed before every insert.
+        if (isForeignKeyViolation(error)) throw new NotFoundError(`No user with id ${userId}.`);
+        throw error;
+      }
       if (!rows[0]) throw new Error("Insert returned no message");
       return toMessage(rows[0]);
     },

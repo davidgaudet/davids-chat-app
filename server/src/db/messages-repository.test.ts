@@ -1,4 +1,5 @@
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
+import { NotFoundError } from "../errors.ts";
 import { createMessagesRepository } from "./messages-repository.ts";
 import { createUsersRepository } from "./users-repository.ts";
 import { openTestDatabase, resetDatabase } from "./test-helpers.ts";
@@ -28,8 +29,8 @@ describe("MessagesRepository.create", () => {
     expect(new Date(message.createdAt).toISOString()).toBe(message.createdAt);
   });
 
-  it("rejects a message from a user that doesn't exist", async () => {
-    await expect(messages.create(999, "hello")).rejects.toThrow();
+  it("rejects a message from a user that doesn't exist with NotFoundError", async () => {
+    await expect(messages.create(999, "hello")).rejects.toBeInstanceOf(NotFoundError);
   });
 
   it("rejects an empty body, even if the service layer were bypassed", async () => {

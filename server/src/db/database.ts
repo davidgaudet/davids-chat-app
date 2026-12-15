@@ -20,6 +20,14 @@ export interface Database {
   close(): Promise<void>;
 }
 
+/**
+ * True if `error` is Postgres's "foreign key violation" (SQLSTATE 23503).
+ * Both `pg` and PGlite expose the SQLSTATE as `error.code`.
+ */
+export function isForeignKeyViolation(error: unknown): boolean {
+  return typeof error === "object" && error !== null && "code" in error && error.code === "23503";
+}
+
 export type DatabaseOptions =
   | { kind: "postgres"; url: string }
   /** `dataDir` is a folder path, or "memory://" for a throwaway in-memory database. */
