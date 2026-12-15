@@ -1,0 +1,88 @@
+# CLAUDE.md
+
+Instructions for AI coding assistants (Claude Code) working in this repo. It is
+committed on purpose: the exercise asks candidates to include their AI prompt
+files.
+
+## The task
+
+A take-home exercise: a small real-time chat app. Reviewers grade
+functionality, correctness and design clarity, not visual design. They look at:
+
+- separation of concerns: UI, application logic, data access
+- how the UI is broken into reusable pieces
+- how one event fans out to every connected client
+- how the edge cases below are handled
+
+### Requirements
+
+- On load: a list of every user who has ever joined, each with live
+  online/offline status.
+- Join by name only, no auth. A new name creates a user; an existing name
+  rejoins as that user. Everyone shares one room.
+- In the room: all past messages (author and timestamp), all users with their
+  status, and a way to send messages.
+- Updates are live, with no refresh, for both messages and presence.
+- Users and messages survive a restart. Online status is never persisted: it
+  is derived from who is connected right now.
+
+### Edge cases (handle each, or document it in the README)
+
+1. The same user in two tabs or on two devices, who then closes one.
+2. A page refresh.
+3. A browser closed, or the network lost, without a clean disconnect.
+4. Two people joining with the same name at the same moment.
+5. Names that differ only by case or surrounding whitespace: `dj`, `DJ`, `" DJ "`.
+6. Empty or whitespace-only messages; extremely long messages.
+7. The server restarting while users are connected.
+8. Chat history growing to 100,000 messages.
+
+### Out of scope
+
+Auth, direct messages, multiple rooms, editing or deleting messages, typing
+indicators, read receipts, uploads, visual design. A few meaningful tests are
+wanted, not full coverage.
+
+## How we work
+
+- Build one milestone at a time. Stop after each one so the author can review
+  it and commit.
+- Never run `git commit` or `git push`. The author makes every commit.
+- At the end of each milestone, explain the key decisions. Record lasting ones
+  in `docs/DECISIONS.md`.
+- Write code the author can explain line by line: clear names, small modules,
+  no clever abstractions.
+
+## Stack and layout
+
+pnpm workspace, TypeScript everywhere, Node 22 or later.
+
+- `shared/`: input limits and wire-protocol types, used by both sides.
+- `server/`: Node, Express for HTTP, `ws` for WebSockets, libSQL for storage
+  (a SQLite file locally, Turso when hosted).
+- `client/`: React and Vite. In development, Vite proxies `/api`, including
+  the WebSocket at `/api/ws`, to the server on port 3001.
+
+## Architecture rules
+
+- The server has three layers: transport (HTTP routes, WebSocket gateway),
+  services (application logic) and repositories (SQL). Transport never runs
+  SQL; repositories know nothing about sockets or HTTP.
+- Online status comes from open connections. It is never stored in the
+  database.
+- Event fan-out and presence sit behind interfaces, because on Vercel the
+  server runs as several instances. In-memory versions serve local development
+  and tests; Redis versions serve the hosted app.
+- The server is the authority on validation; client-side checks are only for
+  user feedback. Limits live in `shared/`.
+- Relative imports include the `.ts` extension. Use no TypeScript-only runtime
+  syntax such as enums or namespaces (`erasableSyntaxOnly` is on).
+
+## Commands
+
+```sh
+pnpm install     # install every workspace
+pnpm dev         # server on :3001 and client on :5173; open http://localhost:5173
+pnpm typecheck   # tsc in every workspace
+pnpm test        # tests in every workspace
+```

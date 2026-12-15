@@ -1,0 +1,75 @@
+# Decision log
+
+Short records of the calls made while building this app, oldest first. Each
+says what was decided, why, and what it costs.
+
+## 001: Start from scratch instead of the Vercel WebSocket chat template
+
+2026-12-15
+
+Vercel's [real-time chat template](https://vercel.com/kb/guide/real-time-chat-websockets)
+does live messaging well, but it misses much of this spec:
+
+- Identity is a random ID per browser tab. There is no "rejoin as an existing
+  user by name", and no handling of names that differ only by case or spacing.
+- There is no user table, so it can't list everyone who has ever joined or show
+  who is offline.
+- History is a Redis stream capped at 200 entries, and only 50 are shown on
+  join.
+- Running it locally needs a Vercel account (`vercel dev`) and a Redis
+  database. That breaks the spec's "assume a clean machine" setup.
+
+Ideas kept from it: counting presence per user across several connections,
+reconnecting with backoff, and fanning messages out across server instances
+through Redis.
+
+## 002: Node, `ws` and React with Vite, all in TypeScript
+
+2026-12-15
+
+- One language for the client, the server and the protocol types they share.
+- The `ws` library directly, rather than Socket.IO. The connection registry,
+  the broadcast loop and the heartbeat are our own code, and those are the
+  parts the exercise wants to see. The cost is writing reconnect and heartbeat
+  logic ourselves.
+- Express for the few HTTP routes, because it is small and widely known.
+
+## 003: SQLite through libSQL, with Turso when hosted
+
+2026-12-15
+
+- A relational database fits the data: users, and messages that reference
+  them. The spec also suggests one.
+- Locally it is a plain SQLite file, so there is nothing to install: no
+  database server and no Docker. A reviewer runs `pnpm install && pnpm dev`.
+- Vercel has no persistent disk. The hosted app points the same libSQL client
+  at Turso, a hosted SQLite service, so the driver and the SQL stay the same;
+  only environment variables change.
+
+## 004: Host on Vercel, so assume several server instances
+
+2026-12-15
+
+The author wants the app hosted so interviewers can try it. On Vercel,
+WebSockets run on Vercel Functions, which shapes the design:
+
+- Each connection is pinned to one instance. Instances come and go, and a
+  reconnect may land on a different one. So one process's memory can't be the
+  source of truth for fan-out or presence.
+- Both sit behind small interfaces. In-memory versions serve local development
+  and tests; Redis (Upstash) versions serve the hosted app.
+- Vercel closes connections when the function reaches its time limit, 300
+  seconds on the Hobby plan. So clients must reconnect and catch up on missed
+  messages. The same code covers spec scenario 7, a server restart.
+
+## 005: A pnpm workspace with a `shared` package
+
+2026-12-15
+
+- Limits and protocol types are defined once and imported by both sides, so
+  the client and the server can't drift apart.
+- `shared` exports TypeScript source, which `tsx` and Vite compile. Revisit
+  this if the Vercel build needs compiled JavaScript.
+- Relative imports use `.ts` extensions, and `erasableSyntaxOnly` is on. The
+  code is then something Node 24 can run directly, with no bundler-specific
+  import resolution.

@@ -1,0 +1,16 @@
+node_modules/
+dist/
+*.tsbuildinfo
+
+# Local SQLite database (created on first run)
+server/data/
+
+# Env files: never commit secrets
+.env
+.env.*
+!.env.example
+
+# Vercel
+.vercel/
+
+.DS_Store
