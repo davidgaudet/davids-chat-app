@@ -27,8 +27,12 @@ export interface Presence {
   connect(userId: number, connectionId: string): Promise<void>;
   disconnect(userId: number, connectionId: string): Promise<void>;
   onlineUserIds(): Promise<number[]>;
-  /** Stops pending timers (on shutdown). */
-  close(): void;
+  /**
+   * On shutdown: stops timers and releases this instance's connections.
+   * Afterwards, connect and disconnect calls are ignored (sockets closing
+   * during shutdown report in late).
+   */
+  close(): Promise<void>;
 }
 
 export type PresenceOptions = {
@@ -44,6 +48,7 @@ export function createInMemoryPresence({ events, offlineGraceMs }: PresenceOptio
   const online = new Set<number>();
   /** userId -> timer that will announce them offline. */
   const offlineTimers = new Map<number, NodeJS.Timeout>();
+  let closed = false;
 
   function cancelOfflineTimer(userId: number): void {
     clearTimeout(offlineTimers.get(userId));
@@ -52,6 +57,7 @@ export function createInMemoryPresence({ events, offlineGraceMs }: PresenceOptio
 
   return {
     async connect(userId, connectionId) {
+      if (closed) return;
       cancelOfflineTimer(userId); // back within the grace period: never went offline
 
       let userConnections = connections.get(userId);
@@ -68,6 +74,7 @@ export function createInMemoryPresence({ events, offlineGraceMs }: PresenceOptio
     },
 
     async disconnect(userId, connectionId) {
+      if (closed) return;
       const userConnections = connections.get(userId);
       if (!userConnections?.delete(connectionId)) return; // not a connection we know
       if (userConnections.size > 0) return; // still connected elsewhere, e.g. another tab
@@ -87,7 +94,8 @@ export function createInMemoryPresence({ events, offlineGraceMs }: PresenceOptio
       return [...online];
     },
 
-    close() {
+    async close() {
+      closed = true;
       for (const timer of offlineTimers.values()) clearTimeout(timer);
       offlineTimers.clear();
     },

@@ -17,8 +17,8 @@ beforeEach(() => {
   presence = createInMemoryPresence({ events, offlineGraceMs: GRACE_MS });
 });
 
-afterEach(() => {
-  presence.close();
+afterEach(async () => {
+  await presence.close();
   vi.useRealTimers();
 });
 

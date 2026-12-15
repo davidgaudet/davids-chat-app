@@ -14,6 +14,16 @@ export const config = {
     // Long enough to cover a page refresh or a quick reconnect.
     offlineGraceMs: 5_000,
   },
+  /**
+   * REDIS_URL set (on Vercel, by the Upstash integration): share events and
+   * presence through Redis, so every server instance sees the same thing.
+   * Unset (local development): keep them in memory, which is correct for one
+   * process. Keys are prefixed because this Redis is shared with another
+   * project.
+   */
+  redis: process.env.REDIS_URL
+    ? { url: process.env.REDIS_URL, keyPrefix: process.env.REDIS_KEY_PREFIX ?? "davids-chat:" }
+    : null,
 };
 
 /**

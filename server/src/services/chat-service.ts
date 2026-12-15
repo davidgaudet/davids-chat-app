@@ -70,16 +70,15 @@ export function createChatService({
   events,
 }: ChatServiceDependencies): ChatService {
   /**
-   * Publishing happens after the change is stored. If publishing fails, the
-   * change is still saved and the request still succeeds; clients pick it up
-   * when they next load or catch up on history.
+   * Publishing happens after the change is stored, and doesn't hold up the
+   * request: the change is already saved, so a slow or failing event bus
+   * (e.g. Redis reconnecting) mustn't delay or fail it. Clients pick up
+   * anything they missed when they next load or catch up on history.
    */
-  async function announce(event: ServerEvent): Promise<void> {
-    try {
-      await events.publish(event);
-    } catch (error) {
+  function announce(event: ServerEvent): void {
+    events.publish(event).catch((error: unknown) => {
       console.error(`[chat] failed to publish ${event.type}`, error);
-    }
+    });
   }
 
   return {
@@ -87,7 +86,7 @@ export function createChatService({
       const name = normalizeName(rawName);
       if (!name.ok) throw new ValidationError(name.error);
       const result = await users.findOrCreate(name.value.displayName, name.value.nameKey);
-      if (result.created) await announce({ type: "user.created", user: result.user });
+      if (result.created) announce({ type: "user.created", user: result.user });
       return result;
     },
 
@@ -103,7 +102,7 @@ export function createChatService({
       const body = validateMessageBody(rawBody);
       if (!body.ok) throw new ValidationError(body.error);
       const message = await messages.create(userId, body.value);
-      await announce({ type: "message.created", message });
+      announce({ type: "message.created", message });
       return message;
     },
 

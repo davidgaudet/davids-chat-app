@@ -121,8 +121,11 @@ pnpm workspace, TypeScript everywhere, Node 22 or later.
     before announcing offline.
   - `gateway.ts`: a socket registry per instance, fan-out, and a ping
     heartbeat.
-  - Bus and presence are interfaces with in-memory versions; Redis versions
-    come later for Vercel's several instances.
+  - `backend.ts` picks the in-memory versions (one process: local
+    development, tests) or the Redis versions (`redis-event-bus.ts`,
+    `redis-presence.ts`) when `REDIS_URL` is set (Vercel, several
+    instances). Redis keys and the channel are prefixed `davids-chat:`
+    because the Upstash database is shared with another project.
 - `server/src/http/`: `api.ts` (routes), `parse.ts` (request-shape checks),
   `error-handler.ts` (ValidationError -> 400, NotFoundError -> 404, body-parser
   4xx, else 500).
@@ -130,7 +133,10 @@ pnpm workspace, TypeScript everywhere, Node 22 or later.
   range).
 - Tests: `server/src/testing/test-server.ts` starts the real server on a
   random port, with in-memory PGlite and millisecond timings, and provides a
-  WebSocket test client.
+  WebSocket test client. `testing/redis-test-server.ts` starts a throwaway
+  `redis-server`. Redis tests use `describe.skipIf(!redisAvailable)`, so
+  machines without Redis just skip them. Never point tests at the real
+  `REDIS_URL`.
 
 ## Client
 

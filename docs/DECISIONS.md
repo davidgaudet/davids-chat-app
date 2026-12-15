@@ -414,3 +414,111 @@ The scripts are kept outside the repo for now.
 - **After.** 20 WebSockets (one of ours per load), 0 EPIPE lines, and both
   browser suites still pass. Production behaviour is unchanged apart from a
   delay of a few milliseconds.
+
+## 013: Redis for event fan-out and presence across instances
+
+2026-12-15
+
+**Why.** Before this, fan-out and presence lived in one process's memory. On
+Vercel, each WebSocket stays on the instance that accepted it, while HTTP
+requests can land on any instance. Vercel starts instances for traffic, cold
+starts, failover and every deploy. With two instances:
+- A message POSTed to B never reached sockets on A. It was saved, but not
+  delivered live.
+- A snapshot from B showed people connected to A as offline.
+- A user with a tab on each instance was announced offline when one closed.
+
+`multi-instance.test.ts` reproduces this with two real servers, each with its
+own in-memory state. It passed in production only because low traffic kept
+everything on one warm instance.
+
+**Provisioning.**
+- The Upstash free plan allows one database, and the account already had one,
+  used by the earlier template project. The author chose to share it.
+- Every key and the channel are prefixed `davids-chat:`. The template uses
+  `chat:*`.
+- `REDIS_URL` set (on Vercel) means Redis; unset (local development, tests)
+  means in-memory, which is correct for one process.
+- `REDIS_URL` is also set for Vercel's "development" environment, but the
+  local server never loads env files, so local development stays in-memory.
+
+**The design.**
+- **Interchangeable backends.** `realtime/backend.ts` returns an `EventBus` and
+  a `Presence`, either in-memory or Redis. Nothing else changed: the gateway,
+  service and HTTP layer can't tell which one they have.
+- **The event bus is Redis publish/subscribe.** Every instance subscribes to
+  one channel. Publishing goes through Redis even for the instance's own
+  sockets, so there's a single path and the same order everywhere. It needs
+  two connections, because a connection in subscribe mode can't run other
+  commands.
+- **Presence is a sorted set** of every open connection on any instance
+  (`userId:connectionId`, scored by expiry time), plus a set of users
+  announced online.
+  - Instances renew their own entries every 30 s; an entry expires after 90 s
+    without renewal. So a crashed instance's users go offline on their own.
+    That's still "derived from who is connected", not a stored `is_online`
+    flag: every entry dies unless a live connection keeps renewing it.
+  - Two small Lua scripts run atomically in Redis:
+    - *connect*: add the connection, then mark the user online if needed.
+    - *sweep*: drop expired connections, then mark offline anyone left with
+      none.
+  - Each online and offline change is announced exactly once, whichever
+    instance gets there first, with no check-then-act race.
+- **Grace period across instances.** A closing connection isn't deleted; its
+  expiry becomes "now + 5 s", followed by a sweep. A refresh that reconnects
+  to a *different* instance within 5 s keeps the user online.
+- **Snapshots sweep first,** so they never include expired connections, even
+  if nobody was online to notice a crash.
+- **Shutdown releases connections.** On shutdown (SIGTERM), an instance gives
+  all its connections the grace expiry in one command, then ignores the
+  sockets' late close events. Clients that reconnect elsewhere within 5 s
+  never show as offline.
+- **Publishing doesn't block requests.** The message is already in Postgres,
+  so a slow or reconnecting Redis mustn't delay or fail `POST /api/messages`.
+  Clients catch up on anything they missed.
+- **No ghost connections.** A socket's close waits for its presence "connect"
+  to finish, because with Redis "connect" is asynchronous. A close that
+  overtook it would leave a connection behind.
+
+**Command budget (Upstash free plan: 500K a month).** An instance with
+sockets sends about 7 commands a minute: one renewal per 30 s, and one sweep
+per 60 s, which Upstash bills as about 5. That's roughly 10K a day, so even a
+tab left open around the clock fits within the free quota. Each new socket
+adds about 8 more (connect and snapshot), and each message 1 (PUBLISH).
+Detecting dead *clients* stays in-process (WebSocket pings, no Redis).
+
+**Tests.**
+- The gateway scenario suite runs twice, once per backend. It checks fan-out,
+  snapshots, two tabs (scenario 1), refresh (2) and dead connections (3).
+- `multi-instance.test.ts` runs two real servers:
+  - each with separate in-memory state: shows the bug;
+  - sharing one in-memory backend: the concept, needing no Redis;
+  - with real Redis: fan-out and presence across instances, scenario 1 with a
+    device on each instance, a refresh that lands on the other instance, and
+    an instance cut off from Redis (a crash or partition) whose users expire
+    and are announced offline.
+- The Redis tests start a throwaway `redis-server` on a free port, and skip
+  themselves if Redis isn't installed, so `pnpm test` still needs no setup.
+- Both browser suites (30 checks) also pass with the app running on Redis.
+
+**Bugs the tests caught.**
+- The periodic sweep only ran on instances with signed-in connections. An
+  instance serving only lobby viewers would never notice a crashed instance's
+  users. It now always sweeps; idle instances are frozen by Vercel anyway.
+- During shutdown, sockets closing late tried to use already-closed Redis
+  connections. Presence now releases everything up front and ignores late
+  calls.
+
+**Known limitations.**
+- **Pub/sub doesn't replay missed events.** If an instance's subscription
+  drops briefly, its sockets miss what was published meanwhile, and only see
+  it at their next reconnect and catch-up. Redis Streams, with a cursor per
+  instance, could replay instead, at the cost of more moving parts. Another
+  fix: after re-subscribing, the gateway tells its clients to catch up.
+- **A crashed instance's users take up to about 2.5 minutes** (90 s expiry
+  plus the sweep interval) to show offline. A clean shutdown or a disconnect
+  takes 5 s.
+- **Each sweep reads every open connection.** That's fine into the thousands.
+  Beyond that, per-user keys or keyspace notifications would scale better.
+- **Expiry uses each instance's clock.** Vercel's clocks are synchronised;
+  Redis's own `TIME` would remove even that dependency.

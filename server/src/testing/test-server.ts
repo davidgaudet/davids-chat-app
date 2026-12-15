@@ -8,8 +8,10 @@ import {
   type User,
 } from "@chat/shared";
 import { WebSocket } from "ws";
+import type { Database } from "../db/database.ts";
 import { openTestDatabase } from "../db/test-helpers.ts";
-import { createChatServer, type RealtimeTiming } from "../server.ts";
+import { createInMemoryBackend, type RealtimeBackend } from "../realtime/backend.ts";
+import { createChatServer } from "../server.ts";
 
 /**
  * Test helpers: a real server (HTTP and WebSocket) on a random port, backed by
@@ -18,7 +20,14 @@ import { createChatServer, type RealtimeTiming } from "../server.ts";
  */
 
 /** Short timings so heartbeat and grace-period tests run in milliseconds. */
-export const TEST_TIMING: RealtimeTiming = { heartbeatIntervalMs: 50, offlineGraceMs: 150 };
+export const TEST_TIMING = { heartbeatIntervalMs: 50, offlineGraceMs: 150 } as const;
+
+/** Redis presence timings to match: renew often, expire fast. */
+export const TEST_REDIS_PRESENCE_TIMING = {
+  refreshIntervalMs: 50,
+  connectionTtlMs: 300,
+  sweepIntervalMs: 50,
+} as const;
 
 export type TestServer = {
   baseUrl: string;
@@ -26,9 +35,21 @@ export type TestServer = {
   close(): Promise<void>;
 };
 
-export async function startTestServer(timing: RealtimeTiming = TEST_TIMING): Promise<TestServer> {
-  const db = openTestDatabase();
-  const chatServer = createChatServer({ db, realtime: timing });
+export type TestServerOptions = {
+  /** Defaults to a fresh in-memory database, closed with the server. Pass one to share it between servers. */
+  db?: Database;
+  /** Defaults to a fresh in-memory backend. */
+  backend?: RealtimeBackend;
+};
+
+export async function startTestServer({ db, backend }: TestServerOptions = {}): Promise<TestServer> {
+  const ownsDb = !db;
+  const database = db ?? openTestDatabase();
+  const chatServer = createChatServer({
+    db: database,
+    backend: backend ?? createInMemoryBackend({ offlineGraceMs: TEST_TIMING.offlineGraceMs }),
+    heartbeatIntervalMs: TEST_TIMING.heartbeatIntervalMs,
+  });
   await new Promise<void>((resolve) => chatServer.httpServer.listen(0, "127.0.0.1", resolve));
   const { port } = chatServer.httpServer.address() as AddressInfo;
 
@@ -37,7 +58,7 @@ export async function startTestServer(timing: RealtimeTiming = TEST_TIMING): Pro
     wsUrl: `ws://127.0.0.1:${port}${WS_PATH}`,
     async close() {
       await chatServer.close();
-      await db.close();
+      if (ownsDb) await database.close();
     },
   };
 }

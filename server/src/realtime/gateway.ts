@@ -43,6 +43,12 @@ type Connection = {
   id: string;
   /** Set once the user is verified; null for watch-only (lobby) sockets. */
   userId: number | null;
+  /**
+   * Settles when presence has recorded this connection. Disconnecting waits
+   * for it: with Redis, `connect` is asynchronous, and a disconnect that
+   * overtook it would leave a ghost connection behind.
+   */
+  presenceRecorded: Promise<void> | null;
   /** Did the socket answer the last ping? */
   isAlive: boolean;
 };
@@ -81,7 +87,12 @@ export function attachGateway({
     }
 
     // Register before any `await`, so this socket gets every event from now on.
-    const connection: Connection = { id: randomUUID(), userId: null, isAlive: true };
+    const connection: Connection = {
+      id: randomUUID(),
+      userId: null,
+      presenceRecorded: null,
+      isAlive: true,
+    };
     connections.set(socket, connection);
 
     socket.on("pong", () => {
@@ -89,7 +100,11 @@ export function attachGateway({
     });
     socket.on("close", () => {
       connections.delete(socket);
-      if (connection.userId !== null) void presence.disconnect(connection.userId, connection.id);
+      const { userId, presenceRecorded } = connection;
+      if (userId === null || !presenceRecorded) return;
+      presenceRecorded
+        .then(() => presence.disconnect(userId, connection.id))
+        .catch((error: unknown) => console.error("[ws] presence disconnect failed", error));
     });
     socket.on("error", (error) => console.error("[ws] socket error", error));
     // Clients don't send messages; anything that arrives is ignored.
@@ -114,7 +129,8 @@ export function attachGateway({
       }
       if (socket.readyState !== WebSocket.OPEN) return; // closed while we were checking
       connection.userId = userId;
-      await presence.connect(userId, connection.id);
+      connection.presenceRecorded = presence.connect(userId, connection.id);
+      await connection.presenceRecorded;
     }
     const snapshot: ServerEvent = {
       type: "presence.snapshot",
