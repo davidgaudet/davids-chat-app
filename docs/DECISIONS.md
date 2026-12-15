@@ -93,7 +93,7 @@ WebSockets run on Vercel Functions, which shapes the design:
 
 ## 007: Deploy with Vercel Services; ship the server as one bundled file
 
-2026-12-15. A test deploy will confirm this.
+2026-12-15. **Superseded by 008** after the test deploy.
 
 - Vercel Services (in beta) deploys the Vite site and the Express server as one
   project. Requests to `/api/*`, including the WebSocket at `/api/ws`, go to
@@ -107,3 +107,28 @@ WebSockets run on Vercel Functions, which shapes the design:
   directly with `tsx`.
 - The server has two entry files. `src/index.ts` starts listening for local
   development. `src/vercel.ts` exports the server for Vercel to run.
+
+## 008: Let Vercel compile the server; drop the custom bundle
+
+2026-12-15. Replaces 007.
+
+- **The first deploy failed** with `ENTRYPOINT_NOT_FOUND`. Vercel checks that
+  a service's `entrypoint` file exists when it reads `vercel.json`, before any
+  build runs. `dist/vercel.mjs` only exists after the build, so a build output
+  can't be the entry file.
+- **Reproduced locally.** I copied the committed files into a scratch folder,
+  which matches Vercel's clean checkout, and ran `vercel build`. That showed
+  how Vercel builds an Express service. Its backend builder compiles the entry
+  file with the Rolldown bundler. It rewrites relative `.ts` imports to `.mjs`.
+  It compiles the TypeScript source of the `@chat/shared` workspace package.
+  It copies npm packages in as they are.
+- **Ran the result.** Running the function Vercel built gave working HTTP and
+  WebSocket responses.
+- **So the entry is now the source file `server/src/vercel.ts`, and the esbuild
+  step is gone.** That is less code to maintain and explain, and it was only
+  guarding against the unknowns Vercel turned out to handle.
+- **Also learned:**
+  - Vercel's backend builder runs the service's `build` script automatically,
+    if it has one.
+  - The project's framework preset doesn't matter: `services` in `vercel.json`
+    takes priority.

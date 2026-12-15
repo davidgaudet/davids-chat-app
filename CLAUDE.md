@@ -68,9 +68,15 @@ pnpm workspace, TypeScript everywhere, Node 22 or later.
 - `vercel.json` defines two Vercel Services: `web` (the Vite site in
   `client/`) and `api` (the Express server in `server/`). Requests to `/api/*`
   go to `api`; everything else goes to `web`.
-- Vercel runs `server/dist/vercel.mjs`, one JavaScript file that esbuild
-  bundles from `src/vercel.ts` (`pnpm --filter @chat/server build`).
-  `src/index.ts` is the local-development entry and is not deployed.
+- Vercel's entry for the server is `server/src/vercel.ts`, which exports the
+  HTTP server without listening. Vercel's build compiles it, its `.ts`
+  imports and `@chat/shared`. `src/index.ts` is the local-development entry
+  and is not deployed.
+- To check a Vercel build without deploying, copy the committed files into a
+  scratch folder (`git archive HEAD | tar -x -C <dir>`). Add a placeholder
+  `.vercel/project.json` containing
+  `{"projectId":"x","orgId":"x","settings":{"framework":"services"}}`, then
+  run `vercel build --yes`. The output lands in `.vercel/output/services/`.
 - Never keep the source of truth for presence or fan-out in one process's
   memory when hosted. Instances come and go, and Vercel closes WebSockets
   when the function reaches its time limit.

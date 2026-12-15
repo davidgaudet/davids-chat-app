@@ -11,8 +11,7 @@
       "root": "server/",
       "framework": "express",
       "installCommand": "pnpm install --frozen-lockfile",
-      "buildCommand": "pnpm build",
-      "entrypoint": "dist/vercel.mjs"
+      "entrypoint": "src/vercel.ts"
     }
   },
   "rewrites": [
