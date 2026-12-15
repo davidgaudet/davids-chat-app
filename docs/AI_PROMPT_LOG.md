@@ -19,3 +19,6 @@ asked, and what the author decided.
   - Build one milestone at a time, with a review after each.
 - **Built:** milestone 1, the workspace scaffold. See decisions 001 to 005 in
   [`DECISIONS.md`](DECISIONS.md).
+- **Asked next:** Author also asked why Turso, since they had used Neon Postgres before.
+- **Author's decisions:**
+  - Switch from Turso to Neon, using PGlite locally (decision 006).

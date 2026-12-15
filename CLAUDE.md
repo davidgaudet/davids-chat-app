@@ -58,10 +58,22 @@ wanted, not full coverage.
 pnpm workspace, TypeScript everywhere, Node 22 or later.
 
 - `shared/`: input limits and wire-protocol types, used by both sides.
-- `server/`: Node, Express for HTTP, `ws` for WebSockets, libSQL for storage
-  (a SQLite file locally, Turso when hosted).
+- `server/`: Node, Express for HTTP, `ws` for WebSockets, Postgres for
+  storage (PGlite locally and in tests, Neon when hosted).
 - `client/`: React and Vite. In development, Vite proxies `/api`, including
   the WebSocket at `/api/ws`, to the server on port 3001.
+
+## Deployment (Vercel)
+
+- `vercel.json` defines two Vercel Services: `web` (the Vite site in
+  `client/`) and `api` (the Express server in `server/`). Requests to `/api/*`
+  go to `api`; everything else goes to `web`.
+- Vercel runs `server/dist/vercel.mjs`, one JavaScript file that esbuild
+  bundles from `src/vercel.ts` (`pnpm --filter @chat/server build`).
+  `src/index.ts` is the local-development entry and is not deployed.
+- Never keep the source of truth for presence or fan-out in one process's
+  memory when hosted. Instances come and go, and Vercel closes WebSockets
+  when the function reaches its time limit.
 
 ## Architecture rules
 

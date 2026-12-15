@@ -36,7 +36,7 @@ through Redis.
 
 ## 003: SQLite through libSQL, with Turso when hosted
 
-2026-12-15
+2026-12-15. **Superseded by 006.**
 
 - A relational database fits the data: users, and messages that reference
   them. The spec also suggests one.
@@ -73,3 +73,37 @@ WebSockets run on Vercel Functions, which shapes the design:
 - Relative imports use `.ts` extensions, and `erasableSyntaxOnly` is on. The
   code is then something Node 24 can run directly, with no bundler-specific
   import resolution.
+
+## 006: Postgres, with PGlite locally and Neon when hosted
+
+2026-12-15. Replaces 003.
+
+- The author has used Neon Postgres before. The spec says to pick familiar
+  tools, and the author has to defend the choice in the interview.
+- Postgres is also the more conventional answer to "what changes at scale?".
+- The catch with Postgres is local setup: a reviewer would need a database
+  server or a Neon account. [PGlite](https://pglite.dev) removes that. It is
+  real Postgres compiled to WebAssembly, installed as an npm package, and it
+  runs inside the Node process. Local data lives in a folder.
+- The hosted app uses Neon. Both are real Postgres, so the SQL is identical.
+  Only the small connection module differs: two versions behind one
+  `query(sql, params)` function.
+- The cost is two database clients instead of one, and PGlite is a few MB of
+  WebAssembly.
+
+## 007: Deploy with Vercel Services; ship the server as one bundled file
+
+2026-12-15. A test deploy will confirm this.
+
+- Vercel Services (in beta) deploys the Vite site and the Express server as one
+  project. Requests to `/api/*`, including the WebSocket at `/api/ws`, go to
+  the server. Everything else goes to the site.
+- Vercel's docs don't say whether its build handles relative imports ending in
+  `.ts`, or a workspace package that exports TypeScript source. They also say
+  Vercel does no bundling for Express.
+- So the server's build step uses esbuild to bundle the server, `shared` and
+  all dependencies into one plain JavaScript file, `server/dist/vercel.mjs`,
+  and Vercel deploys that file. Local development still runs the TypeScript
+  directly with `tsx`.
+- The server has two entry files. `src/index.ts` starts listening for local
+  development. `src/vercel.ts` exports the server for Vercel to run.
