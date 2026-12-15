@@ -1,19 +1,23 @@
 import express from "express";
 import type { HealthResponse } from "@chat/shared";
 import type { Database } from "./db/database.ts";
+import { createApiRouter } from "./http/api.ts";
+import { errorHandler } from "./http/error-handler.ts";
+import type { ChatService } from "./services/chat-service.ts";
 
 export type AppDependencies = {
   db: Database;
+  chat: ChatService;
 };
 
 /**
- * Builds the HTTP application (routes and middleware) without binding a port,
- * so it can be started by `index.ts` locally, handed to Vercel by `vercel.ts`,
- * or exercised directly in tests. Dependencies are passed in rather than
- * imported, so tests can supply their own.
+ * Builds the HTTP application (routes and middleware). Dependencies are passed
+ * in rather than imported, so tests can build it on a throwaway database.
  */
-export function createApp({ db }: AppDependencies) {
+export function createApp({ db, chat }: AppDependencies) {
   const app = express();
+  app.disable("x-powered-by");
+  // 16 KB fits the longest allowed message (2,000 characters, up to 4 bytes each) with room to spare.
   app.use(express.json({ limit: "16kb" }));
 
   // Reports whether the server can reach its database.
@@ -29,5 +33,7 @@ export function createApp({ db }: AppDependencies) {
     }
   });
 
+  app.use("/api", createApiRouter(chat));
+  app.use(errorHandler);
   return app;
 }

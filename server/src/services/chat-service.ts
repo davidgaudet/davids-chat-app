@@ -3,11 +3,14 @@ import {
   validateMessageBody,
   type ChatMessage,
   type MessagePage,
+  type ServerEvent,
   type User,
 } from "@chat/shared";
 import type { MessagesRepository } from "../db/messages-repository.ts";
 import type { UsersRepository } from "../db/users-repository.ts";
 import { ValidationError } from "../errors.ts";
+import { MAX_ID } from "../ids.ts";
+import type { EventBus } from "../realtime/event-bus.ts";
 
 /** History page sizes: what a client gets by default, and the most it can ask for. */
 export const HISTORY_PAGE_SIZE = { default: 50, max: 100 } as const;
@@ -25,10 +28,15 @@ export type HistoryQuery = { before?: number; after?: number; limit?: number };
  * It doesn't know how requests arrive (HTTP or WebSocket) or how data is
  * stored (it only sees the repositories' interfaces). It throws
  * ValidationError for input the user can fix; the transport layer turns that
- * into a 400 response or an error event.
+ * into a 400 response.
  *
- * Online status isn't here either: it comes from live connections and is
- * handled in the real-time layer (milestone 4).
+ * Changes everyone should see live are published on the event bus after
+ * they're stored: a new message, or a user joining for the first time. The
+ * service doesn't know who is connected; the real-time gateway takes it from
+ * there.
+ *
+ * Online status isn't here: it comes from live connections, in the real-time
+ * layer.
  */
 export interface ChatService {
   /**
@@ -39,7 +47,12 @@ export interface ChatService {
   join(rawName: string): Promise<{ user: User; created: boolean }>;
   /** Every user who has ever joined. */
   listUsers(): Promise<User[]>;
-  /** Validates and stores a message. Throws NotFoundError if the user doesn't exist. */
+  /** The user with this id, or null. */
+  getUser(userId: number): Promise<User | null>;
+  /**
+   * Validates, stores and announces a message. Throws NotFoundError if the
+   * user doesn't exist.
+   */
   postMessage(userId: number, rawBody: string): Promise<ChatMessage>;
   /** One page of history, oldest first. */
   getHistory(query?: HistoryQuery): Promise<MessagePage>;
@@ -48,24 +61,50 @@ export interface ChatService {
 export type ChatServiceDependencies = {
   users: UsersRepository;
   messages: MessagesRepository;
+  events: EventBus;
 };
 
-export function createChatService({ users, messages }: ChatServiceDependencies): ChatService {
+export function createChatService({
+  users,
+  messages,
+  events,
+}: ChatServiceDependencies): ChatService {
+  /**
+   * Publishing happens after the change is stored. If publishing fails, the
+   * change is still saved and the request still succeeds; clients pick it up
+   * when they next load or catch up on history.
+   */
+  async function announce(event: ServerEvent): Promise<void> {
+    try {
+      await events.publish(event);
+    } catch (error) {
+      console.error(`[chat] failed to publish ${event.type}`, error);
+    }
+  }
+
   return {
     async join(rawName) {
       const name = normalizeName(rawName);
       if (!name.ok) throw new ValidationError(name.error);
-      return users.findOrCreate(name.value.displayName, name.value.nameKey);
+      const result = await users.findOrCreate(name.value.displayName, name.value.nameKey);
+      if (result.created) await announce({ type: "user.created", user: result.user });
+      return result;
     },
 
     listUsers() {
       return users.listAll();
     },
 
+    getUser(userId) {
+      return users.findById(userId);
+    },
+
     async postMessage(userId, rawBody) {
       const body = validateMessageBody(rawBody);
       if (!body.ok) throw new ValidationError(body.error);
-      return messages.create(userId, body.value);
+      const message = await messages.create(userId, body.value);
+      await announce({ type: "message.created", message });
+      return message;
     },
 
     async getHistory(query = {}) {
@@ -88,9 +127,9 @@ export function createChatService({ users, messages }: ChatServiceDependencies):
   };
 }
 
-/** A cursor is a message id: a whole number, 0 or more. */
+/** A cursor is a message id, or 0 for "from the very start". */
 function checkCursor(value: number, name: string): number {
-  if (!Number.isSafeInteger(value) || value < 0) {
+  if (!Number.isSafeInteger(value) || value < 0 || value > MAX_ID) {
     throw new ValidationError(`${name} must be a message id (a whole number, 0 or more).`);
   }
   return value;

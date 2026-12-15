@@ -1,27 +1,72 @@
 import http from "node:http";
-import { WebSocketServer } from "ws";
-import { createApp, type AppDependencies } from "./app.ts";
+import { createApp } from "./app.ts";
+import type { Database } from "./db/database.ts";
+import { createMessagesRepository } from "./db/messages-repository.ts";
+import { createUsersRepository } from "./db/users-repository.ts";
+import { createInMemoryEventBus, type EventBus } from "./realtime/event-bus.ts";
+import { attachGateway } from "./realtime/gateway.ts";
+import { createInMemoryPresence } from "./realtime/presence.ts";
+import { createChatService } from "./services/chat-service.ts";
 
-/** Public path of the WebSocket endpoint (under /api so it routes to this server). */
-export const WS_PATH = "/api/ws";
+export type RealtimeTiming = {
+  /** How often the gateway pings each socket to detect dead connections. */
+  heartbeatIntervalMs: number;
+  /** How long a user with no open connections still counts as online. */
+  offlineGraceMs: number;
+};
+
+export type ChatServerOptions = {
+  db: Database;
+  realtime: RealtimeTiming;
+  /** Defaults to in-memory (single process). */
+  events?: EventBus;
+};
+
+export type ChatServer = {
+  /** HTTP and WebSocket on one Node server. Not listening yet. */
+  httpServer: http.Server;
+  /** Disconnects everyone and stops the server. The database is the caller's to close. */
+  close(): Promise<void>;
+};
 
 /**
- * Builds the Node HTTP server: the Express app handles normal requests, and a
- * `ws` WebSocketServer handles upgrade requests on WS_PATH.
- *
- * Returns the server without listening, so each environment decides how to
- * run it: `index.ts` listens on a port locally, `vercel.ts` hands it to Vercel.
+ * The composition root: the one place that builds every layer and wires them
+ * together. Everything else receives its dependencies instead of importing
+ * them, which is what lets the tests run the real thing on a throwaway
+ * database.
  */
-export function createServer(deps: AppDependencies): http.Server {
-  const server = http.createServer(createApp(deps));
-  const wss = new WebSocketServer({ server, path: WS_PATH });
+export function createChatServer({
+  db,
+  realtime,
+  events = createInMemoryEventBus(),
+}: ChatServerOptions): ChatServer {
+  // Data access
+  const users = createUsersRepository(db);
+  const messages = createMessagesRepository(db);
 
-  // TEMPORARY (deploy test): echo every frame back. This only proves that
-  // WebSocket upgrades reach this server through Vercel's routing. The real
-  // gateway replaces it in milestone 4.
-  wss.on("connection", (socket) => {
-    socket.on("message", (data) => socket.send(data.toString()));
+  // Application logic
+  const chat = createChatService({ users, messages, events });
+
+  // Transport: HTTP routes plus the WebSocket gateway, sharing one server
+  const httpServer = http.createServer(createApp({ db, chat }));
+  const presence = createInMemoryPresence({ events, offlineGraceMs: realtime.offlineGraceMs });
+  const gateway = attachGateway({
+    server: httpServer,
+    chat,
+    presence,
+    events,
+    heartbeatIntervalMs: realtime.heartbeatIntervalMs,
   });
 
-  return server;
+  return {
+    httpServer,
+    async close() {
+      gateway.close();
+      presence.close();
+      await new Promise<void>((resolve) => {
+        httpServer.close(() => resolve());
+        httpServer.closeAllConnections(); // don't wait for idle keep-alive connections
+      });
+    },
+  };
 }

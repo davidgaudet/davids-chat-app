@@ -238,3 +238,75 @@ gets 100, rather than an error. Invalid limits or cursors, or both `before` and
 **Tests.** The service tests run the real service and repositories against
 in-memory PGlite, not mocks. They cover scenarios 4, 5 and 6 from start to
 finish, below the transport layer.
+
+## 011: The real-time layer
+
+2026-12-15
+
+**Actions over HTTP, live updates over a WebSocket.** Join, post and read
+history are ordinary HTTP requests, with status codes and JSON errors. The
+WebSocket only pushes events from the server: `presence.snapshot`,
+`presence.changed`, `user.created` and `message.created`. Slack and Discord
+split it the same way. Request/response needs no hand-made matching of replies
+to requests, messages can be sent while the socket reconnects, and every
+action is easy to test with `fetch`. The cost is two channels, so the client
+has to merge what it gets from each (below).
+
+**How a message fans out.** `POST /api/messages` reaches the service, which
+validates and stores the message, then publishes `message.created` on the
+`EventBus`. Each server instance's gateway is subscribed. It serialises the
+event once and writes it to every socket in its registry, including the
+sender's, and including watch-only sockets such as the lobby before joining.
+The service never knows who is connected.
+
+**Presence is counted, not stored.**
+- `Presence` maps each user to their open connection ids. A user is online
+  while they have at least one.
+- **Scenario 1 (two tabs, close one):** the user stays online.
+- **Scenario 2 (refresh):** when the last connection closes, "offline" waits
+  for a grace period (5 s). A reconnect inside it cancels the announcement, so
+  a refresh doesn't flicker the user offline.
+- **Scenario 3 (closed lid, lost network):** the gateway pings every socket
+  every 15 s and terminates any that didn't answer the previous ping. That
+  produces a normal close, and so the normal offline path.
+- Only transitions are published: first connection, and end of the grace
+  period.
+
+**Identity on the socket.** A socket opened with `?userId=` counts that user
+as online. Without it, the socket only watches, which is what the lobby does.
+The gateway checks the user exists, and closes with 4404 if not (for example
+after a database reset) or 4400 if the id is malformed, so the client can
+send the user back to the lobby. There's no authentication by design, so
+anyone could claim any user id. With authentication, identity would come from
+a session instead.
+
+**No gaps between a snapshot and live events.** A socket is added to the
+registry before anything is awaited, so it receives every event from the
+moment it connects. The presence snapshot follows. Clients will apply data
+idempotently: users and messages merged by id, presence taken from the
+snapshot and then patched by changes. So the client can open the socket first,
+fetch over HTTP second, and miss nothing.
+
+**Guards.**
+- Clients never send anything over the socket, so incoming frames are capped
+  at 1 KB and ignored.
+- A socket with more than 1 MB of unsent data is cut off instead of
+  buffering forever. It reconnects and catches up.
+- Ids from outside are range-checked against Postgres's INTEGER range
+  (`ids.ts`), so a huge number gets a 400 rather than an "out of range" 500.
+
+**Composition root.** `server.ts` is the only place that builds the layers and
+wires them together. Everything else receives its dependencies, which is what
+lets the tests run the real server on in-memory Postgres with millisecond
+timings.
+
+**Known limitations.**
+- **The event bus and presence are in-memory, so correct for one server
+  process only.** On Vercel, a POST and a socket can land on different
+  instances. The event would then never reach that socket, and each instance
+  would see only its own connections. The Redis versions of `EventBus` and
+  `Presence` are the next server-side milestone.
+- **Vercel closes WebSockets at the function time limit (300 s on Hobby).**
+  The client must reconnect and catch up (milestone 5). The grace period hides
+  the reconnect from everyone else.
+- **No rate limiting.** One client could flood the room.

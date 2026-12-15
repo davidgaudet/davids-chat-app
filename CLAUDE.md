@@ -108,6 +108,30 @@ pnpm workspace, TypeScript everywhere, Node 22 or later.
   show users) and `NotFoundError` (404). Anything else is a 500 with the
   details only logged.
 
+## Real-time and HTTP
+
+- `shared/src/protocol.ts` defines the wire protocol: HTTP request and
+  response shapes, `ServerEvent` (pushed over the WebSocket) and `WS_CLOSE`
+  codes. Actions go over HTTP; the socket only pushes.
+- `server/src/server.ts` is the composition root: it builds repositories,
+  service, event bus, presence, HTTP app and gateway, and wires them together.
+- `server/src/realtime/`:
+  - `event-bus.ts`: publish and subscribe.
+  - `presence.ts`: online = at least one open connection, with a grace period
+    before announcing offline.
+  - `gateway.ts`: a socket registry per instance, fan-out, and a ping
+    heartbeat.
+  - Bus and presence are interfaces with in-memory versions; Redis versions
+    come later for Vercel's several instances.
+- `server/src/http/`: `api.ts` (routes), `parse.ts` (request-shape checks),
+  `error-handler.ts` (ValidationError -> 400, NotFoundError -> 404, body-parser
+  4xx, else 500).
+- Every id from outside goes through `server/src/ids.ts` (Postgres INTEGER
+  range).
+- Tests: `server/src/testing/test-server.ts` starts the real server on a
+  random port, with in-memory PGlite and millisecond timings, and provides a
+  WebSocket test client.
+
 ## Data layer
 
 - `server/src/db/`: `database.ts` (a `query` function, with Postgres and

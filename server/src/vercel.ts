@@ -1,6 +1,6 @@
 import { config } from "./config.ts";
 import { openDatabase } from "./db/database.ts";
-import { createServer } from "./server.ts";
+import { createChatServer } from "./server.ts";
 
 // Vercel entry point (see `entrypoint` in vercel.json). Vercel runs the
 // exported Node HTTP server itself, including WebSocket upgrades, so we must
@@ -9,4 +9,9 @@ import { createServer } from "./server.ts";
 //
 // On Vercel, DATABASE_URL is set by the Neon integration, so `config.database`
 // points at Neon.
-export default createServer({ db: openDatabase(config.database) });
+const chatServer = createChatServer({
+  db: openDatabase(config.database),
+  realtime: config.realtime,
+});
+
+export default chatServer.httpServer;

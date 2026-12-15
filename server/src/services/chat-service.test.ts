@@ -1,18 +1,28 @@
-import { LIMITS } from "@chat/shared";
+import { LIMITS, type ServerEvent } from "@chat/shared";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { createMessagesRepository } from "../db/messages-repository.ts";
 import { openTestDatabase, resetDatabase } from "../db/test-helpers.ts";
 import { createUsersRepository } from "../db/users-repository.ts";
 import { NotFoundError, ValidationError } from "../errors.ts";
+import { createInMemoryEventBus } from "../realtime/event-bus.ts";
 import { createChatService, HISTORY_PAGE_SIZE } from "./chat-service.ts";
 
 const db = openTestDatabase();
+const events = createInMemoryEventBus();
 const chat = createChatService({
   users: createUsersRepository(db),
   messages: createMessagesRepository(db),
+  events,
 });
 
-beforeEach(() => resetDatabase(db));
+/** Every event the service has published since the current test started. */
+let published: ServerEvent[] = [];
+events.subscribe((event) => published.push(event));
+
+beforeEach(async () => {
+  await resetDatabase(db);
+  published = [];
+});
 afterAll(() => db.close());
 
 /** Inserts `count` messages ("m1" … "mN") straight into the database. Much faster than posting each one. */
@@ -25,11 +35,12 @@ async function seedMessages(userId: number, count: number): Promise<void> {
 }
 
 describe("join", () => {
-  it("creates a new user with a cleaned-up display name", async () => {
+  it("creates a new user with a cleaned-up display name, and announces them", async () => {
     const { user, created } = await chat.join("  Mary   Jane ");
 
     expect(created).toBe(true);
     expect(user.name).toBe("Mary Jane");
+    expect(published).toEqual([{ type: "user.created", user }]);
   });
 
   // Spec scenario 5, end to end: the name rules plus the database lookup.
@@ -40,6 +51,7 @@ describe("join", () => {
     expect(second.created).toBe(false);
     expect(second.user).toEqual(first.user);
     expect(second.user.name).toBe("DJ"); // the first spelling sticks
+    expect(published).toHaveLength(1); // only the first join is news
   });
 
   // Spec scenario 4, end to end.
@@ -68,6 +80,7 @@ describe("postMessage", () => {
 
     expect(message).toMatchObject({ userId: user.id, authorName: "Alice", body: "hello\nworld" });
     expect((await chat.getHistory()).messages).toEqual([message]);
+    expect(published.at(-1)).toEqual({ type: "message.created", message });
   });
 
   // Spec scenario 6.
@@ -80,6 +93,7 @@ describe("postMessage", () => {
     ).rejects.toBeInstanceOf(ValidationError);
 
     expect((await chat.getHistory()).messages).toEqual([]);
+    expect(published.filter((e) => e.type === "message.created")).toEqual([]);
   });
 
   it("rejects a message from an unknown user with NotFoundError", async () => {

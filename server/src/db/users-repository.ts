@@ -11,6 +11,8 @@ export interface UsersRepository {
    * display name) if none exists yet. `created` says which happened.
    */
   findOrCreate(name: string, nameKey: string): Promise<{ user: User; created: boolean }>;
+  /** The user with this id, or null if there is none. */
+  findById(id: number): Promise<User | null>;
   /** Every user who has ever joined, ordered by name. */
   listAll(): Promise<User[]>;
 }
@@ -50,6 +52,14 @@ export function createUsersRepository(db: Database): UsersRepository {
       // Users are never deleted, so a conflict guarantees the row exists.
       if (!existing[0]) throw new Error(`No user found for name key "${nameKey}"`);
       return { user: toUser(existing[0]), created: false };
+    },
+
+    async findById(id) {
+      const rows = await db.query<UserRow>(
+        `SELECT id, name, created_at FROM users WHERE id = $1`,
+        [id],
+      );
+      return rows[0] ? toUser(rows[0]) : null;
     },
 
     async listAll() {
