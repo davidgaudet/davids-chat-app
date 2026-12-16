@@ -88,6 +88,9 @@ able to try the app.
   connected through the Vercel Marketplace, which sets `DATABASE_URL` and
   `REDIS_URL`.
 - **Deploys:** every push to `master` deploys.
+- **Analytics:** [Vercel Web Analytics](https://vercel.com/docs/analytics)
+  counts page views on the deployed site. It uses no cookies, and local
+  development sends nothing.
 
 ---
 
