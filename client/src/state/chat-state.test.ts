@@ -102,6 +102,7 @@ describe("users", () => {
     ]);
 
     expect(Object.values(state.usersById).map((u) => u.name)).toEqual(["Alice", "Bob"]);
+    expect(state.usersLoaded).toBe(true);
   });
 
   it("sorts online users first, then by name ignoring case", () => {

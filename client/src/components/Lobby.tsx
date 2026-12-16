@@ -4,13 +4,14 @@ import { UserList } from "./UserList.tsx";
 
 type LobbyProps = {
   users: User[];
+  usersLoaded: boolean;
   onlineUserIds: ReadonlySet<number>;
   notice: string | null;
   onJoin(name: string): Promise<void>;
 };
 
 /** The first screen: everyone who has ever joined, live, and a form to join. */
-export function Lobby({ users, onlineUserIds, notice, onJoin }: LobbyProps) {
+export function Lobby({ users, usersLoaded, onlineUserIds, notice, onJoin }: LobbyProps) {
   return (
     <main className="lobby">
       <h1>Chat</h1>
@@ -20,7 +21,7 @@ export function Lobby({ users, onlineUserIds, notice, onJoin }: LobbyProps) {
         </p>
       )}
       <JoinForm users={users} onJoin={onJoin} />
-      <UserList users={users} onlineUserIds={onlineUserIds} />
+      <UserList users={users} loaded={usersLoaded} onlineUserIds={onlineUserIds} />
     </main>
   );
 }

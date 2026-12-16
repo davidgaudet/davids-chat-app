@@ -4,13 +4,15 @@ import { PresenceDot } from "./PresenceDot.tsx";
 
 type UserListProps = {
   users: User[];
+  /** False while the list is still loading. */
+  loaded: boolean;
   onlineUserIds: ReadonlySet<number>;
   /** Marks this user as "you". */
   currentUserId?: number;
 };
 
 /** Everyone who has ever joined, online first. Used in both the lobby and the chat room. */
-export function UserList({ users, onlineUserIds, currentUserId }: UserListProps) {
+export function UserList({ users, loaded, onlineUserIds, currentUserId }: UserListProps) {
   const onlineCount = users.filter((user) => onlineUserIds.has(user.id)).length;
 
   return (
@@ -19,7 +21,7 @@ export function UserList({ users, onlineUserIds, currentUserId }: UserListProps)
         People <span className="muted">· {onlineCount} online</span>
       </h2>
       {users.length === 0 ? (
-        <p className="muted">Nobody has joined yet.</p>
+        <p className="muted">{loaded ? "Nobody has joined yet." : "Loading…"}</p>
       ) : (
         <ul>
           {sortUsersForDisplay(users, onlineUserIds).map((user) => (

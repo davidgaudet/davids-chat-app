@@ -23,7 +23,13 @@ export function App() {
           onLeave={chat.leave}
         />
       ) : (
-        <Lobby users={users} onlineUserIds={chat.state.onlineUserIds} notice={chat.notice} onJoin={chat.join} />
+        <Lobby
+          users={users}
+          usersLoaded={chat.state.usersLoaded}
+          onlineUserIds={chat.state.onlineUserIds}
+          notice={chat.notice}
+          onJoin={chat.join}
+        />
       )}
     </>
   );

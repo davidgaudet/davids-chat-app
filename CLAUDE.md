@@ -158,6 +158,14 @@ pnpm workspace, TypeScript everywhere, Node 22 or later.
   emptied before each test with `resetDatabase`.
 - Never run tests against `DATABASE_URL`; it is the production database.
 
+## Documentation
+
+- `README.md` is the submission document. Keep its scenario table, test counts
+  and limitations in step with the code.
+- `docs/DECISIONS.md` is append-only. Record new decisions as new entries, and
+  mark replaced ones as superseded rather than editing them away.
+- `docs/AI_PROMPT_LOG.md` summarises each session. The author edits it.
+
 ## Commands
 
 ```sh

@@ -48,7 +48,12 @@ export function ChatRoom({
         <Composer onSend={onSend} />
       </main>
       <aside className="room-sidebar">
-        <UserList users={users} onlineUserIds={state.onlineUserIds} currentUserId={identity.userId} />
+        <UserList
+          users={users}
+          loaded={state.usersLoaded}
+          onlineUserIds={state.onlineUserIds}
+          currentUserId={identity.userId}
+        />
       </aside>
     </div>
   );

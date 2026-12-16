@@ -17,6 +17,8 @@ export type HistoryStatus = "loading" | "loaded" | "error";
 
 export type ChatState = {
   usersById: Record<number, User>;
+  /** False until the user list has loaded once, so "nobody has joined" isn't shown while loading. */
+  usersLoaded: boolean;
   onlineUserIds: ReadonlySet<number>;
   /** Sorted by id (oldest first), no duplicates. */
   messages: ChatMessage[];
@@ -28,6 +30,7 @@ export type ChatState = {
 
 export const initialChatState: ChatState = {
   usersById: {},
+  usersLoaded: false,
   onlineUserIds: new Set(),
   messages: [],
   hasOlderMessages: false,
@@ -61,7 +64,7 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
       return applyServerEvent(state, action.event);
 
     case "users.loaded":
-      return { ...state, usersById: mergeUsers(state.usersById, action.users) };
+      return { ...state, usersById: mergeUsers(state.usersById, action.users), usersLoaded: true };
 
     case "messages.loaded": {
       const { page, kind } = action;
